@@ -1009,10 +1009,10 @@
   import * as THREE_OC from '@/orbitControls'
   import VideoNavigation from '@/components/ui/VideoNavigation'
   import CameraViewControls from '@/components/ui/CameraViewControls'
-  import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
   import SpeedControl from '@/components/ui/SpeedControl'
   import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
   import { getPelvisPose, placeCameraForView, followSubjectHorizontally, snapFollowToSubject } from '@/util/cameraViews'
+  import { resolveGeometryFolders, loadGeometryWithFallback } from '@/util/geometryLoader.js'
   import { debounce } from 'lodash'
   import { isTester, loadUserGroups } from '@/util/staffAccess.js'
 
@@ -1040,8 +1040,6 @@
   var a0 = 0;
   var a1 = 1;
   var a2 = 2;
-  
-  const objLoader = new OBJLoader();
   
   export default {
       name: 'Session',
@@ -1799,7 +1797,7 @@
     
                 try {
                   // store in vuex
-                  this.setSessionStep5(this.trialName)
+                  this.setSessionStep5({ trialName: this.trialName })
     
                   // api
                   const res = await axiosGetWithRetry(`/sessions/${this.session.id}/record/`, {
@@ -2066,7 +2064,7 @@
                 console.log("Analysis result:", response.data)
                 clearTimeout(pollResultOnReady);
                 state.removeAnalysisFunctionTrial({functionId, trialId: trial_id});
-                state.setAnalysisFunctionResult(functionId, response.data);
+                state.setAnalysisFunctionResult({ functionId, result: response.data });
                 state.setAnalysisFunctionState(
                     {functionId, trialId: trial_id, data: {"state": response.data.state, "task_id": taskID}});
               }
@@ -2093,7 +2091,7 @@
                 console.log("Analysis result:", response.data)
                 clearTimeout(pollResultOnReady);
                 state.removeAnalysisFunctionTrial({functionId, trialId: trial_id});
-                state.setAnalysisFunctionResult(functionId, response.data);
+                state.setAnalysisFunctionResult({ functionId, result: response.data });
                 state.setAnalysisFunctionState(
                     {
                       functionId, trialId: trial_id,
@@ -2790,16 +2788,15 @@
 
                   if (render_skeleton) {
                     // add bones
+                    const geometryFolders = resolveGeometryFolders(this.session, this.animation_json);
                     for (let body in this.animation_json.bodies) {
                       let bd = this.animation_json.bodies[body]
                       bd.attachedGeometries.forEach((geom) => {
-                        let path = 'https://mc-opencap-public.s3.us-west-2.amazonaws.com/geometries/' + geom.substr(0, geom.length - 4) + ".obj";
-                        objLoader.load(path, (root) => {
+                        loadGeometryWithFallback(geom, geometryFolders, (root) => {
                           root.castShadow = true;
                           root.receiveShadow = true;
                           root.traverse(function (child) {
                             if (child instanceof THREE.Mesh) {
-                              //                               child.receiveShadow = true;
                               child.castShadow = true;
                             }
                           });

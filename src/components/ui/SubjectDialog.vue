@@ -146,28 +146,32 @@
                 <template v-slot:label>
                   <div>I, the research Participant, have provided informed consent to the research Investigator conducting this study.
                     I have read and I agree to the
-                    <v-tooltip location="bottom">
-                      <template v-slot:activator="{ props }">
+                    <v-tooltip bottom>
+                      <template v-slot:activator="{ on, attrs }">
                         <a href="https://www.opencap.ai/terms-conditions"
                            target="_blank"
-                           v-bind="props"
+                           rel="noopener noreferrer"
+                           v-bind="attrs"
+                           v-on="on"
                            @click.stop>Terms and Conditions</a>
                       </template>
                       Opens in new window
                     </v-tooltip>
                     and
-                    <v-tooltip location="bottom">
-                      <template v-slot:activator="{ props }">
+                    <v-tooltip bottom>
+                      <template v-slot:activator="{ on, attrs }">
                         <a href="https://docs.google.com/document/d/1DBw9LVAuUwgz713037VQjsaD8sj2-AN_hzga_7kXtXI"
                            target="_blank"
-                           v-bind="props"
+                           rel="noopener noreferrer"
+                           v-bind="attrs"
+                           v-on="on"
                            @click.stop>Privacy Policy</a>
                       </template>
+                      Opens in new window
                     </v-tooltip>
                     of the OpenCap tool.
                   </div>
                 </template>
-                Opens in new window
               </v-checkbox>
             </ValidationProvider>
           </div>
