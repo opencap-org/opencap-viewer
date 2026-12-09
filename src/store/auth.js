@@ -82,8 +82,6 @@ export default {
       const date = new Date()
       date.setTime(date.getTime() + state.sessionTime)
 
-      console.log(res.data)  
-
       localStorage.setItem('valid_till', date.toJSON())
       localStorage.setItem('auth_token', res.data.token)
       localStorage.setItem('institutional_use', res.data.institutional_use)

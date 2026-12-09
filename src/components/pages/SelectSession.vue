@@ -592,8 +592,8 @@ export default {
           this.valid_sessions = response.data.sessions.map(s => ({ ...s, isMenuOpen: false }))
           this.session_total = response.data.total
           this.loading = false
-          if (this.session_total === 0) {
-            router.push({ name: 'Step1' })
+          if (this.session_total === 0 && !this.show_trashed) {
+            router.push({ name: 'ConnectDevices' })
           }
         }).catch(error => {
           apiError(error)
@@ -633,8 +633,8 @@ export default {
         this.valid_sessions = response.data.sessions.map(s => ({ ...s, isMenuOpen: false }))
         this.session_total = response.data.total
         this.loading = false
-        if (this.session_total === 0) {
-          router.push({ name: 'Step1' })
+        if (this.session_total === 0 && !this.show_trashed) {
+          router.push({ name: 'ConnectDevices' })
         }
       }).catch(error => {
         apiError(error)

@@ -216,20 +216,24 @@ export default {
         }
       }
     },
-    setAnalysisFunctionResult(state, functionId, result){
+    setAnalysisFunctionResult(state, { functionId, result }){
       const index = state.analysisFunctions.findIndex((func) => (func.id === functionId));
       if (index >= 0) {
         const analysisFunction = state.analysisFunctions[index];
         analysisFunction.results.push(result);
-        // Vue.set(state.analysisFunctions, index, analysisFunction);
       }
     },
-    resetAnalysisFunctionResult(state, functionId, trialId){
+    resetAnalysisFunctionResult(state, { functionId, trialId }){
       const index = state.analysisFunctions.findIndex((func) => (func.id === functionId));
       if (index >= 0) {
         const analysisFunction = state.analysisFunctions[index];
         analysisFunction.results = analysisFunction.results.filter(result => result.trial.id !== trialId);
-        // Vue.set(state.analysisFunctions, index, analysisFunction);
+      }
+    },
+    removeSession (state, sessionId) {
+      const index = state.sessions.findIndex(t => t.id === sessionId);
+      if (index >= 0) {
+        state.sessions.splice(index, 1);
       }
     },
     setConnectDevices (state, { cameras }) {
@@ -357,31 +361,22 @@ export default {
     },
     async loadSession ({ state, commit }, id) {
       const sessionId = id || state.session.id
+      if (!sessionId) return
 
-      var res;
       try {
-        res = await axios.get(`/sessions/${sessionId}/`)
+        const res = await axios.get(`/sessions/${sessionId}/`)
         commit('setSession', res.data)
       } catch (e) {
-        if (e.response.status === 401) {
-          router.push({ name: 'Login' })
+        if (e.response && e.response.status === 401 && router.currentRoute.name !== 'Login') {
+          router.push({ name: 'Login' }).catch(() => {})
         }
       }
-
-
     },
-    // async trashExistingTrial ({ state, commit }, trial) {
-    //   const sessionId = id || state.session.id
-    //
-    //   const res = await axios.post(`/sessions/${sessionId}/trash/`)
-    //   commit('updateSession', res.data)
-    // },
 
     async permanentRemoveExistingSession ({ state, commit }, id) {
       const sessionId = id || state.session.id
-      const index = state.sessions.findIndex(t => t.id === sessionId);
-      const res = await axios.post(`/sessions/${sessionId}/permanent_remove/`)
-      state.sessions.splice(index, 1);
+      await axios.post(`/sessions/${sessionId}/permanent_remove/`)
+      commit('removeSession', sessionId)
     },
     async trashExistingSession ({ state, commit }, id) {
       const sessionId = id || state.session.id
@@ -464,7 +459,7 @@ export default {
         }
       }
     },
-    async loadSubjects({ state, commit }, {session_id}) {
+    async loadSubjects({ state, commit }, {session_id} = {}) {
       try {
         let subjects = []
         let start = 0
@@ -483,24 +478,9 @@ export default {
             params: r_params
           })
 
-          let tagPromises = []
-          for (let i = 0; i < res.data.length; i++) {
-            const tagPromise = axios.get(`/subject-tags/${res.data[i].id}/get_tags_subject/`)
-              .then((tags) => {
-                res.data[i].subject_tags = tags.data.map(tag => tag.tag);
-              }).catch((error) => {
-                if (error.response && error.response.status === 404) {
-                  console.error('Subject tags not found for the given ID:', error);
-                } else {
-                  console.error('Error fetching subject tags:', error);
-                }
-              });
-
-            tagPromises.push(tagPromise);
-          }
-
-          subjects = subjects.concat(res.data.subjects)
-          if (res.data.subjects.length < quantity) {
+          const batch = Array.isArray(res.data.subjects) ? res.data.subjects : []
+          subjects = subjects.concat(batch)
+          if (batch.length < quantity) {
             moreDataAvailable = false
           } else {
               start += quantity
