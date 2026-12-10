@@ -15,7 +15,7 @@
             <strong>{{ uploaded }}</strong>
             of
             <strong>{{ expectedCount }}</strong>
-            videos uploaded
+            videos {{ local ? 'saved on phones' : 'uploaded' }}
           </template>
           <template v-else>
             {{ idleValue }}
@@ -46,6 +46,10 @@
 export default {
   name: 'UploadStatusBanner',
   props: {
+    local: {
+      type: Boolean,
+      default: false
+    },
     busy: {
       type: Boolean,
       default: false
@@ -101,15 +105,15 @@ export default {
       return this.busy && this.expectedCount === 0
     },
     label () {
-      if (this.complete) return 'All videos uploaded'
+      if (this.complete) return this.local ? 'All videos saved on phones' : 'All videos uploaded'
       if (this.waiting) return 'Waiting for phones'
       if (this.busy) return this.busyLabel
-      return 'Upload status'
+      return this.local ? 'Phone storage status' : 'Upload status'
     },
     hint () {
       if (this.waiting) return this.waitingHint
       if (this.busy && !this.complete) {
-        return 'Keep this page open — do not refresh while videos upload.'
+        return this.local ? 'Keep this page open while phones confirm their videos are saved.' : 'Keep this page open while videos upload.'
       }
       if (this.complete) return this.completeHint
       return this.idleHint ||
