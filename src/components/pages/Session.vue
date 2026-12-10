@@ -86,7 +86,7 @@
                   <v-btn class="mb-4 w-100" v-show="show_controls && !showOpenInAppButton" :disabled="recordingActionInFlight || recordingStopCooldownActive || lidarCooldownActive || (state === 'ready' && (busy || invalid))" @click="changeState">
                       {{ buttonCaption }}
                   </v-btn>
-                  <p v-if="state === 'recording' && n_cameras_connected >= n_calibrated_cameras">
+                  <p v-if="state === 'recording' && n_cameras_connected >= requiredRecordingCameras && n_cameras_connected > 0">
                     {{ recordingStatusText }}
                     <template v-if="recordingDisplayFramerate"> at {{ recordingDisplayFramerate }} Hz</template><template v-if="isLidarRecordingEnabled">, {{ lidarRecordingStatusText }}</template>,
                     do not refresh
@@ -1014,7 +1014,7 @@
   import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
   import { getPelvisPose, placeCameraForView, followSubjectHorizontally, snapFollowToSubject } from '@/util/cameraViews'
   import { debounce } from 'lodash'
-  import { isTester, loadUserGroups } from '@/util/staffAccess.js'
+  import { canExtendRecording, EXTENDED_RECORDING_LIMIT_SECONDS, isTester, loadUserGroups } from '@/util/staffAccess.js'
 
   let openpose_bones = [
     [20, 21],
@@ -1120,7 +1120,7 @@
               followSubject: false,
               followSmoothedLookAt: null,
   
-              show_controls: 1,
+              show_controls: false,
   
               resizeObserver: null,
   
@@ -1357,6 +1357,7 @@
         },
         // Use max of API values so monocular (n_calibrated=1) still shows actual device count when more are recording
         displayDeviceCount() {
+          if (this.calibrationSkipped) return this.n_cameras_connected
           return Math.max(this.n_cameras_connected, this.n_videos_uploaded, 1)
         },
         isLidarRecordingEnabled() {
@@ -1364,6 +1365,18 @@
         },
         isTesterUser() {
           return isTester({ groups: this.userGroups })
+        },
+        isExtendRecordUser() {
+          return canExtendRecording({ groups: this.userGroups })
+        },
+        calibrationSkipped() {
+          return this.isExtendRecordUser && this.session?.meta?.calibrationSkipped === true
+        },
+        requiredRecordingCameras() {
+          return this.calibrationSkipped ? 1 : this.n_calibrated_cameras
+        },
+        hasExtraRecordingCameras() {
+          return !this.calibrationSkipped && this.n_cameras_connected > this.n_calibrated_cameras
         },
         displayLidarDeviceCount() {
           return Math.max(this.n_cameras_using_lidar, 0)
@@ -1378,6 +1391,10 @@
           return this.parseTruthy(this.session?.save_local ?? this.session?.saveLocal)
         },
         savedLocallyProgressText() {
+          if (this.calibrationSkipped) {
+            const total = this.n_cameras_connected
+            return `${this.n_videos_uploaded} of ${total} ${this.pluralize(total, 'video')} saved locally, do not refresh.`
+          }
           const videoText = this.n_videos_uploaded === 1 ? 'video' : 'videos'
           const savedLabel = `${this.n_videos_uploaded} ${videoText} saved locally`
           if (this.isMonocularSession) {
@@ -1459,16 +1476,16 @@
       }
 
       this.loadTrialTags()
-      this.loadUserGroupsForAccess()
+      await this.loadUserGroupsForAccess()
 
       // Check if something went wrong with loading session. Usually there was a redirect to Login page.
       if (this.session.id == undefined) {
         return
       }
-      // Get number of expected cameras. Skip for monocular sessions (no calibration).
+      // Explicitly skipped setups use the phones that join each recording.
       if (this.isMonocularSession) {
         this.n_calibrated_cameras = 1
-      } else {
+      } else if (!this.calibrationSkipped) {
         try {
           const res = await axios.get(`/sessions/${this.session.id}/get_n_calibrated_cameras/`, {})
           this.n_calibrated_cameras = res.data.data
@@ -1714,15 +1731,26 @@
             return
           }
 
-          if (res.data.status === 'ready') {
+          if (res.data.status === 'ready' || res.data.status === 'recording') {
             const recordingTrial = returnedTrials.find(trial => trial.status === 'recording')
             if (recordingTrial) {
               this.state = 'recording'
               this.trialInProcess = recordingTrial
-              this.recordingStarted = moment()
-              this.recordingTimePassed = 0
-              this.cancelRecordTimer()
-              this.recordingTimer = window.setTimeout(this.recordTimerHandler, 500)
+              if (this.user_id == this.session.user) {
+                if (this.calibrationSkipped && this.n_cameras_connected === 0) {
+                  // A refresh while waiting for the first phone must still honor the original window.
+                  const now = Date.now()
+                  const createdAt = Date.parse(recordingTrial.created_at)
+                  const start = Number.isFinite(createdAt) ? Math.min(now, createdAt) : now
+                  try {
+                    await this.confirmRecordingCameras(start + 5000)
+                  } catch (error) {
+                    apiError(error)
+                    return
+                  }
+                }
+                this.startRecordTimer()
+              }
               this.startRecordingStatusPoll()
             }
           }
@@ -1777,7 +1805,52 @@
           await new Promise(resolve => window.setTimeout(resolve, remaining))
         }
       },
-      async changeState() {
+      async waitForRecordingCameras(deadline = Date.now() + 5000) {
+        const required = this.requiredRecordingCameras
+        if (required === 0) throw new Error('There are no calibrated cameras for this trial.')
+
+        let delay = 0
+        do {
+          if (delay > 0) await new Promise(resolve => window.setTimeout(resolve, delay))
+          const res = await axiosGetWithRetry(`/sessions/${this.session.id}/status/`, {}, { retries: 1, backoffFactor: 0.2, maxJitterMs: 100, timeout: 2000 })
+          this.applyStatusCounts(res.data)
+          if (this.n_cameras_connected >= required) return
+          delay = Math.min(500, deadline - Date.now())
+        } while (delay > 0)
+
+        if (required === 1) throw new Error('No camera connected. Please connect 1 camera to start recording.')
+        throw new Error(`Expected ${required} cameras but ${this.n_cameras_connected} connected. Please connect the required cameras to start recording.`)
+      },
+      async confirmRecordingCameras(deadline) {
+        try {
+          await this.waitForRecordingCameras(deadline)
+        } catch (error) {
+          await this.cancelRecordingStart()
+          throw error
+        }
+      },
+      async cancelRecordingStart() {
+        // Until stop succeeds the phones may still be recording. Keep the stop button and timer usable.
+        try {
+          const res = await axiosGetWithRetry(`/sessions/${this.session.id}/stop/`, {}, { retries: 2, backoffFactor: 0.25, maxJitterMs: 100, timeout: 5000 })
+          this.trialInProcess.status = res.data.status
+        } catch (error) {
+          this.startRecordTimer()
+          this.startRecordingStatusPoll()
+          throw error
+        }
+
+        this.state = 'processing'
+        try {
+          await axiosGetWithRetry(`/sessions/${this.session.id}/cancel_trial/`, {}, { retries: 2, backoffFactor: 0.25, maxJitterMs: 100, timeout: 5000 })
+          this.trialInProcess.status = 'error'
+          this.state = 'ready'
+        } catch (error) {
+          this.startPoll()
+          throw error
+        }
+      },
+      async changeState({ timeLimitReached = false } = {}) {
         if (this.recordingActionInFlight) return
         this.recordingActionInFlight = true
         const actionStartedAt = Date.now()
@@ -1812,62 +1885,17 @@
                   this.trialInProcess = res.data
                   this.addTrial(this.trialInProcess)
 
-                  // Get n_cameras_connected.
-                  const res_status = await axiosGetWithRetry(`/sessions/${this.session.id}/status/`, {}, { retries: 1, backoffFactor: 0.2, maxJitterMs: 100, timeout: 2000 })
-                  this.applyStatusCounts(res_status.data)
+                  this.state = 'recording'
+                  this.n_cameras_connected = 0
+                  await this.confirmRecordingCameras()
 
-                  // If no calibrated cameras, stop/cancel so phones don't keep recording.
-                  if (this.n_calibrated_cameras === 0) {
-                    await axiosGetWithRetry(`/sessions/${this.session.id}/stop/`, {}, { retries: 2, backoffFactor: 0.25, maxJitterMs: 100, timeout: 5000 })
-                    await axiosGetWithRetry(`/sessions/${this.session.id}/cancel_trial/`, {}, { retries: 2, backoffFactor: 0.25, maxJitterMs: 100, timeout: 5000 })
-                    this.cancelPoll()
-                    this.cancelRecordingStatusPoll()
-                    this.state = 'ready'
-                    this.trialInProcess.status = "error"
-                    throw new Error("There are no calibrated cameras for this trial.")
+                  if (this.hasExtraRecordingCameras) {
+                    this.showExtraCameraWarning()
+                  } else {
+                    this.sessionNotification.show = false
                   }
 
-                  // Transition to recording state
-                  this.state = 'recording';
-
-                  // If too many cameras are connected, warn but allow the trial to continue.
-                  if (this.n_cameras_connected > this.n_calibrated_cameras) {
-                      this.showExtraCameraWarning()
-                  }
-
-                  // Check if the appropriate number of cameras is connected.
-                  const startTime = Date.now();
-                  while (this.n_cameras_connected < this.n_calibrated_cameras) {
-                      if (Date.now() - startTime > 5000) { // 5-second timeout
-                          await axiosGetWithRetry(`/sessions/${this.session.id}/stop/`, {}, { retries: 2, backoffFactor: 0.25, maxJitterMs: 100, timeout: 5000 })
-                          await axiosGetWithRetry(`/sessions/${this.session.id}/cancel_trial/`, {}, { retries: 2, backoffFactor: 0.25, maxJitterMs: 100, timeout: 5000 })
-                          this.cancelPoll()
-                          this.cancelRecordingStatusPoll()
-                          this.state = 'ready'
-                          this.trialInProcess.status = "error"
-                          const timeoutMsg = (this.n_calibrated_cameras === 1 && this.n_cameras_connected === 0)
-                                  ? "No camera connected. Please connect 1 camera to start recording."
-                                  : `Expected ${this.n_calibrated_cameras} camera${this.n_calibrated_cameras === 1 ? '' : 's'} but ${this.n_cameras_connected} connected. Please connect the required cameras to start recording.`
-                          throw new Error(timeoutMsg)
-                      }
-
-                      // Retry fetching the status
-                      await new Promise(r => setTimeout(r, 500)); // Wait before retrying
-                      const retryRes = await axiosGetWithRetry(`/sessions/${this.session.id}/status/`, {}, { retries: 1, backoffFactor: 0.2, maxJitterMs: 100, timeout: 2000 });
-                      this.applyStatusCounts(retryRes.data)
-                      if (this.n_cameras_connected > this.n_calibrated_cameras) {
-                        this.showExtraCameraWarning()
-                      }
-                  }
-
-                  if (this.n_cameras_connected <= this.n_calibrated_cameras) {
-                    this.sessionNotification = { show: false, text: '', type: 'error' }
-                  }
-
-                  // Start recording timer.
-                  this.recordingStarted = moment()
-                  this.recordingTimePassed = 0
-                  this.recordingTimer = window.setTimeout(this.recordTimerHandler, 500)
+                  this.startRecordTimer()
                   this.startRecordingStatusPoll()
 
                   // Play sound indicating the subject can start motion.
@@ -1897,11 +1925,14 @@
 
                 this.trialInProcess.status = res.data.status
                 this.state = 'processing'
+                if (timeLimitReached) apiSuccess('Recording finished upon reaching time limit')
                 enforceMinLock = true
     
                 this.startPoll()
               } catch (error) {
                 apiError(error)
+                this.startRecordingStatusPoll()
+                this.recordingTimer = window.setTimeout(this.recordTimerHandler, 2000)
               } finally {
                 this.busy = false
               }
@@ -1931,14 +1962,24 @@
           this.recordingActionInFlight = false
         }
       },
+      startRecordTimer() {
+        this.cancelRecordTimer()
+        const createdAt = this.isExtendRecordUser && this.trialInProcess?.created_at
+        // Use the original start for a long recording, including after the page is reopened.
+        const now = moment()
+        const start = createdAt ? moment(createdAt) : now
+        this.recordingStarted = start.isValid() ? moment.min(start, now) : now
+        this.recordingTimePassed = now.diff(this.recordingStarted, 'seconds')
+        this.recordingTimer = window.setTimeout(this.recordTimerHandler, 500)
+      },
       recordTimerHandler() {
-        this.recordingTimePassed = moment().diff(this.recordingStarted, 'seconds')
+        this.recordingTimePassed = Math.max(0, moment().diff(this.recordingStarted, 'seconds'))
   
-        if (this.recordingTimeLimit() < 0 || this.recordingTimePassed < this.recordingTimeLimit()) {
+        const limit = this.recordingTimeLimit()
+        if (limit < 0 || this.recordingTimePassed < limit || this.recordingActionInFlight) {
           this.recordingTimer = window.setTimeout(this.recordTimerHandler, 500)
         } else {
-          apiSuccess('Recording finished upon reaching time limit')
-          this.changeState()
+          this.changeState({ timeLimitReached: true })
         }
       },
       cancelRecordTimer() {
@@ -1955,7 +1996,7 @@
             const res = await axios.get(`/sessions/${this.session.id}/status/`)
             this.applyStatusCounts(res.data)
 
-            if (this.n_cameras_connected > this.n_calibrated_cameras) {
+            if (this.hasExtraRecordingCameras) {
               this.showExtraCameraWarning()
             }
           } catch (e) {
@@ -2231,7 +2272,7 @@
             if (res.data.status === 'error') {
               apiErrorRes(res.data, 'Finished with error')
             }
-            if (res.data.status === 'processing' || res.data.status === 'ready') {
+            if (!this.calibrationSkipped && (res.data.status === 'processing' || res.data.status === 'ready')) {
               if (this.n_cameras_connected !== this.n_calibrated_cameras) {
                 if (this.n_cameras_connected > this.n_calibrated_cameras) {
                   this.showExtraCameraWarning()
@@ -3224,6 +3265,7 @@
         return this.vid0() ? (this.vid0().duration - 1) : 0
       },
       recordingTimeLimit() {
+        if (this.isExtendRecordUser) return EXTENDED_RECORDING_LIMIT_SECONDS
         // Default value is 60.
         const DEFAULT_TIME_LIMIT = 60;
         const VALID_FRAMERATES = [60, 120, 240];
