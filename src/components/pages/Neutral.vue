@@ -1,18 +1,28 @@
-\<template>
+<template>
   <MainLayout
     class="neutral-main-layout"
     :step="4"
     column
-    :rightButton="rightButtonCaption"
+    :rightButton="canExtendRecording ? '' : rightButtonCaption"
     :rightDisabled="rightButtonDisabled"
     :rightDisabledHint="recordDisabledHint"
     :rightSpinner="busy && !imgs"
-    @right="isMonocularMode ? skipProcessingToMonocular() : onNext()">
+    @right="isMonocularMode && !canExtendRecording ? skipProcessingToMonocular() : onNext()">
     <template v-slot:left>
       <v-btn text @click="navigateBack">
         <v-icon left>mdi-arrow-left</v-icon>
         {{ backButtonLabel }}
       </v-btn>
+    </template>
+
+    <template v-if="canExtendRecording" v-slot:right>
+      <div class="neutral-actions d-flex flex-column flex-sm-row">
+        <v-btn v-if="!imgs" class="primary-action" :disabled="rightButtonDisabled" @click="skipNeutral">Skip neutral</v-btn>
+        <v-btn class="primary-action" :disabled="rightButtonDisabled" :title="recordDisabledHint" @click="onNext">
+          <v-progress-circular v-if="busy" indeterminate size="14" width="2" class="mr-2" />
+          {{ rightButtonCaption }}
+        </v-btn>
+      </div>
     </template>
 
     <div class="neutral-wrapper">
@@ -39,18 +49,19 @@
 
         <template v-else>
           <UploadStatusBanner
-            v-if="!isMonocularMode"
+            v-if="!isMonocularMode || canExtendRecording"
             ref="uploadStatusBanner"
             class="mb-4"
             :busy="busy"
             :uploaded="n_videos_uploaded"
-            :expected="n_calibrated_cameras"
+            :expected="allowUnprocessedNeutral ? participatingPhones : n_calibrated_cameras"
+            :local="saveDataLocally"
             action-name="Record"
             idle-value="Ready to record the neutral pose"
-            idle-hint="After you press Record, this banner shows how many calibrated phone videos have uploaded."
-            busy-label="Uploading neutral videos"
-            complete-hint="Upload finished. Processing neutral pose…"
-            waiting-hint="Waiting for calibrated phones to join. Confirm each phone scanned the QR code."
+            :idle-hint="saveDataLocally ? 'After recording, phones confirm videos are saved on the phone.' : 'After recording, phones confirm videos have uploaded.'"
+            :busy-label="saveDataLocally ? 'Saving neutral videos on phones' : 'Uploading neutral videos'"
+            :complete-hint="allowUnprocessedNeutral ? 'All phones have confirmed their videos.' : 'Upload finished. Processing neutral pose...'"
+            waiting-hint="Waiting for phones to join. Confirm each phone scanned the QR code."
           />
 
           <div class="neutral-layout">
@@ -196,7 +207,7 @@
                               <v-icon v-on="on"> mdi-help-circle-outline </v-icon>
                             </template>
                             OpenCap uses data from the neutral pose to scale the musculoskeletal model to the anthropometry of the subject.
-                            By default, OpenCap assumes that the subject is standing with an upright posture and the feet pointing forward (i.e., straight back and no bending or rotation at the hips, knees, or ankles) as shown in the example neutral pose. These assumptions are modeled in the OpenSim scaling setup.
+                            By default, OpenCap assumes that the subject is standing with an upright posture and the feet pointing forward (i.e., straight back and no bending or rotation at the hips, knees, or ankles). These assumptions are modeled in the OpenSim scaling setup.
                             If the subject cannot adopt this pose, you can select the "Any pose" scaling setup, which does not assume any specific posture but still requires all body segments to be visible by at least two cameras.
                             We recommend using the default scaling setup unless the subject cannot adopt the upright standing neutral pose.
                           </v-tooltip>
@@ -239,7 +250,7 @@
                             <template v-slot:activator="{ on }">
                               <v-icon v-on="on"> mdi-help-circle-outline </v-icon>
                             </template>
-                            The framerate determines the number of frames per second at which the videos are recorded. Higher framerates provide more temporal resolution but reduce the maximum recording time.
+                            The framerate determines the number of frames per second at which the videos are recorded. {{ canExtendRecording ? 'Recordings can last up to 30 minutes at each available framerate.' : 'Higher framerates provide more temporal resolution but reduce the maximum recording time.' }}
                           </v-tooltip>
                         </v-card-title>
                         <v-card-text class="d-flex flex-column align-center checkbox-wrapper">
@@ -383,7 +394,7 @@
                             inset
                             hide-details
                             readonly
-                            :disabled="loadingSaveLocal || savingSaveLocal"
+                            :disabled="!setupReady || busy || loadingSaveLocal || savingSaveLocal"
                             @click.native.stop.prevent="toggleSaveLocal"
                           />
                         </v-card-text>
@@ -409,7 +420,7 @@
                                     inset
                                     hide-details
                                     readonly
-                                    :disabled="savingUseLidar"
+                                    :disabled="!setupReady || busy || savingUseLidar"
                                     @click.native.stop.prevent="toggleUseLidar"
                                   />
                                 </div>
@@ -457,7 +468,7 @@
               <div class="d-flex flex-column record-pose-instructions">
                 <ul>
                   <li>
-                    The subject should adopt the example neutral pose
+                    The subject should adopt {{ canExtendRecording ? 'an upright standing neutral pose' : 'the example neutral pose' }}
                     <ul>
                       <li class="space-above-small">Upright standing posture with feet pointing forward</li>
                       <li class="space-above-small">Straight back and no bending or rotation at the hips, knees, or ankles</li>
@@ -472,7 +483,7 @@
                   </li>
                 </ul>
               </div>
-              <div class="d-flex flex-column align-center record-pose-image">
+              <div v-if="!canExtendRecording" class="d-flex flex-column align-center record-pose-image">
                 <span class="sub-header" style="font-size: 15px;">Example neutral pose</span>
                 <ExampleImage
                   image="/images/step-4/big_good_triangle.jpg"
@@ -483,7 +494,7 @@
               </div>
             </v-card-text>
             <v-card-title class="justify-center record-pose-footer-title">
-              If the subject cannot adopt the example neutral pose, select "Any pose" scaling setup under Advanced Settings
+              If the subject cannot adopt {{ canExtendRecording ? 'an upright standing neutral pose' : 'the example neutral pose' }}, select "Any pose" scaling setup under Advanced Settings
             </v-card-title>
             </v-card>
           </div>
@@ -528,7 +539,7 @@ import ExampleImage from "@/components/ui/ExampleImage";
 import DialogComponent from '@/components/ui/SubjectDialog.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import UploadStatusBanner from '@/components/ui/UploadStatusBanner.vue'
-import { canShowLidarToggle, loadUserGroups } from '@/util/staffAccess.js'
+import { canShowLidarToggle, canExtendRecording, loadUserGroups, EXTENDED_RECORDING_LIMIT_SECONDS } from '@/util/staffAccess.js'
 import { resetPageScroll } from '@/util/scrollUtils.js'
 
 const LIDAR_ENABLE_COOLDOWN_MS = 2000
@@ -642,6 +653,10 @@ export default {
       lidarCooldownNow: Date.now(),
       lidarCooldownTimer: null,
       userGroups: [],
+      setupReady: false,
+      calibrationLookupFailed: false,
+      participatingPhones: 0,
+      neutralRecordStartedAt: 0,
     };
   },
   created() {
@@ -657,13 +672,13 @@ export default {
       sexes: state => state.data.sexes,
     }),
     rightButtonDisabled() {
-      return this.busy || this.disabledNextButton || (!this.imgs && this.lidarCooldownActive);
+      return !this.setupReady || this.busy || this.disabledNextButton || (!this.imgs && this.lidarCooldownActive);
     },
     recordDisabledHint() {
       if (this.imgs || this.busy || this.lidarCooldownActive || !this.disabledNextButton) {
         return '';
       }
-      const action = this.isMonocularMode ? 'Next' : 'Record';
+      const action = this.canExtendRecording ? 'Record neutral' : this.isMonocularMode ? 'Next' : 'Record';
       if (!this.subject || this.subject.id === 'new') {
         return `Select a subject to enable ${action}`;
       }
@@ -681,6 +696,17 @@ export default {
     },
     showStandardAdvancedSettings() {
       return !this.isMonocularMode;
+    },
+    canExtendRecording() {
+      return canExtendRecording({ groups: this.userGroups });
+    },
+    canBypassCalibration() {
+      return this.canExtendRecording &&
+        (this.isMonocularMode || this.session?.meta?.calibrationSkipped === true);
+    },
+    allowUnprocessedNeutral() {
+      return this.canExtendRecording &&
+        (this.isMonocularMode || this.saveDataLocally || this.session?.meta?.calibrationSkipped === true);
     },
     canUseLidar() {
       return canShowLidarToggle({ groups: this.userGroups });
@@ -700,6 +726,9 @@ export default {
     framerateItems() {
       return this.framerates_available.map(item => ({
         ...item,
+        text: this.canExtendRecording
+          ? `${item.value}fps (max recording time: ${EXTENDED_RECORDING_LIMIT_SECONDS / 60} min${Number(item.value) === 60 ? ', default' : ''})`
+          : item.text,
         disabled: this.lidarFramerateRestrictionActive && Number(item.value) > this.lidarMaxFramerate,
       }));
     },
@@ -710,14 +739,14 @@ export default {
       if (!this.imgs && this.lidarCooldownActive) {
         return `Switching camera... ${this.lidarCooldownRemaining}s`;
       }
-      if (this.isMonocularMode) return "Next";
+      if (this.isMonocularMode && !this.canExtendRecording) return "Next";
       return this.imgs
         ? "Confirm"
         : this.busy
         ? this.lastPolledStatus
-          ? this.buttonCaptions[this.lastPolledStatus]
+          ? this.buttonCaptions[this.lastPolledStatus] || 'Processing'
           : "Record"
-        : "Record";
+        : this.canExtendRecording ? "Record neutral" : "Record";
     },
     lidarCooldownRemaining() {
       if (!this.lidarSwitchCooldownUntil) return 0;
@@ -805,7 +834,7 @@ export default {
     },
   },
   async mounted() {
-    this.loadBetaAccessGroups()
+    await this.loadBetaAccessGroups()
 
     if (this.$route.query.isMono === 'true') {
       this.isMonocularMode = true;
@@ -814,23 +843,23 @@ export default {
       apiInfo("You can now record a neutral pose different than the upright standing pose (e.g., sitting). Select 'Any pose' 'Advanced Settings'.", 8000);
     }
     await this.loadSession(this.$route.params.id)
+    this.isMonocularMode = this.isMonocularMode || this.parseSaveLocal(this.session?.isMono ?? this.session?.is_mono)
     this.applySavedAdvancedSettings()
     this.syncSaveLocalFromSession()
     this.syncUseLidarFromSession()
-    this.loadSaveLocalPreference()
-    await this.ensureAdvancedSettingsMetadata()
+    await this.loadSaveLocalPreference()
+    this.initializeCaptureDraft()
+    if (!this.canExtendRecording) await this.ensureAdvancedSettingsMetadata()
     this.updateSavedAdvancedSettingsSnapshot()
-    if (this.$route.query.autoRecord) {
-      this.onNext();
-    }
 
     if (this.isMonocularMode) {
       this.n_calibrated_cameras = 1
-    } else {
-      const res = await axiosGetWithRetry(`/sessions/${this.$route.params.id}/get_n_calibrated_cameras/`, {})
-      this.n_calibrated_cameras = res.data.data
+    } else if (!this.canBypassCalibration) {
+      await this.loadCalibratedCameraCount()
     }
     this.loadSubjectsList(false)
+    this.setupReady = true
+    if (this.$route.query.autoRecord) this.onNext()
   },
   beforeDestroy() {
     this.pollID++
@@ -930,7 +959,12 @@ export default {
       }
     },
     async toggleSaveLocal() {
-      if (this.loadingSaveLocal || this.savingSaveLocal) return
+      if (!this.setupReady || this.loadingSaveLocal || this.savingSaveLocal) return
+      if (this.canExtendRecording) {
+        this.saveDataLocally = !this.saveDataLocally
+        this.saveCaptureDraft()
+        return
+      }
       await this.applySaveLocal(!this.saveDataLocally)
     },
     async applySaveLocal(nextValue) {
@@ -948,10 +982,11 @@ export default {
         )
         this.saveDataLocally = savedValue
         this.setSessionSaveLocal(savedValue)
+        return true
       } catch (error) {
         this.saveDataLocally = previousValue
-        this.setSessionSaveLocal(previousValue)
         apiError('Could not update local data storage setting. Please try again.')
+        return false
       } finally {
         this.savingSaveLocal = false
       }
@@ -967,24 +1002,32 @@ export default {
       if (typeof data.useLidarData !== 'undefined') return data.useLidarData
       return undefined
     },
+    applyLidarFramerateLimit(enabled = this.useLidar) {
+      if (enabled && this.lidarLockedByFramerate) {
+        this.framerate = this.lidarMaxFramerate
+        this.updateFrequency()
+      }
+    },
     async toggleUseLidar() {
-      if (this.savingUseLidar) return
+      if (!this.setupReady || this.savingUseLidar) return
 
       const nextValue = !this.useLidar
       const previousFramerate = this.framerate
 
-      if (nextValue && this.lidarLockedByFramerate) {
-        this.framerate = this.lidarMaxFramerate
-        this.updateFrequency()
-      }
+      this.applyLidarFramerateLimit(nextValue)
 
+      if (this.canExtendRecording) {
+        this.useLidar = nextValue
+        this.saveCaptureDraft()
+        return
+      }
       const saved = await this.applyUseLidar(nextValue)
       if (!saved && nextValue) {
         this.framerate = previousFramerate
         this.updateFrequency()
       }
     },
-    async applyUseLidar(nextValue) {
+    async applyUseLidar(nextValue, { switchCamera = true } = {}) {
       const previousValue = this.useLidar
       this.useLidar = nextValue
       this.savingUseLidar = true
@@ -999,11 +1042,10 @@ export default {
         )
         this.useLidar = savedValue
         this.setSessionUseLidar(savedValue)
-        this.setLidarSwitchCooldownUntil(Date.now() + this.getLidarSwitchCooldownMs(savedValue))
+        if (switchCamera) this.setLidarSwitchCooldownUntil(Date.now() + this.getLidarSwitchCooldownMs(savedValue))
         return true
       } catch (error) {
         this.useLidar = previousValue
-        this.setSessionUseLidar(previousValue)
         apiError('Could not update LiDAR setting. Please try again.')
         return false
       } finally {
@@ -1123,6 +1165,7 @@ export default {
     discardAdvancedSettingsChanges() {
       if (this.savedAdvancedSettingsSnapshot) {
         Object.assign(this, this.savedAdvancedSettingsSnapshot)
+        this.applyLidarFramerateLimit()
         this.tempFilterFrequency = this.filter_frequency
         this.componentKey += 1
       }
@@ -1273,112 +1316,152 @@ export default {
         }
 
         let inputsInvalidSecond;
-        if(this.subject === null || this.subject.id === 'new' || !this.subject || !this.data_sharing || !this.data_sharing_0 || !this.validateSessionName()) {
+        if(!this.subject || this.subject.id === 'new' || !this.data_sharing || !this.data_sharing_0 || !this.validateSessionName()) {
             inputsInvalidSecond = true
         }
 
         inputsInvalidSecond ? this.disabledNextButton = true : this.disabledNextButton = false
     },
+    navigateToSession() {
+      this.$router.push({
+        name: 'Session',
+        params: { id: this.session.id },
+        query: this.$route.query.fromDevice === 'true' ? { sameDevice: 'true' } : {},
+      })
+    },
+    initializeCaptureDraft() {
+      if (!this.canExtendRecording) return
+      let draft
+      try { draft = JSON.parse(sessionStorage.getItem(`neutral-capture-${this.session.id}`)) } catch { /* Storage may be unavailable. */ }
+      const freshSetup = this.session?.meta?.neutralSkipped === undefined &&
+        !this.session?.subject && !this.session?.meta?.sessionWithCalibration &&
+        !this.session?.sessionWithCalibration &&
+        !(this.session?.trials || []).some(trial => trial.name !== 'calibration')
+      if (draft && this.session?.meta?.neutralSkipped === undefined) {
+        this.useLidar = draft.useLidar === true
+        this.saveDataLocally = draft.saveDataLocally === true
+      } else if (freshSetup) {
+        this.saveDataLocally = true
+      }
+      this.applyLidarFramerateLimit()
+      this.saveCaptureDraft()
+    },
+    saveCaptureDraft() {
+      if (!this.canExtendRecording) return
+      try {
+        sessionStorage.setItem(`neutral-capture-${this.session.id}`, JSON.stringify({
+          useLidar: this.useLidar,
+          saveDataLocally: this.saveDataLocally,
+        }))
+      } catch { /* Form remains usable when browser storage is unavailable. */ }
+    },
+    async validateSetup() {
+      this.isAllInputsValid()
+      if (!this.setupReady || this.disabledNextButton || !this.validateSessionName()) return false
+      return Boolean(await this.$refs.observer.validate())
+    },
+    async persistSetup(neutralSkipped) {
+      if (this.canExtendRecording) {
+        if (!await this.applySaveLocal(this.saveDataLocally)) throw new Error('Could not save capture settings. Please retry.')
+        const changedLidar = this.parseUseLidar(this.session?.useLidar) !== this.useLidar
+        if (!await this.applyUseLidar(this.useLidar, { switchCamera: changedLidar })) throw new Error('Could not save capture settings. Please retry.')
+        this.saveCaptureDraft()
+      }
+      await axiosGetWithRetry(`/sessions/${this.session.id}/set_metadata/`, {
+        params: {
+          ...this.getAdvancedSettingsMetadataParams(),
+          settings_data_sharing: this.data_sharing,
+          settings_session_name: this.getResolvedSessionNameForSubmit(),
+          ...(this.canExtendRecording ? { neutral_skipped: String(neutralSkipped) } : {}),
+          ...(this.isMonocularMode ? { isMono: true } : {}),
+        }
+      })
+      await axiosGetWithRetry(`/sessions/${this.session.id}/set_subject/`, {
+        params: { subject_id: this.subject.id }
+      })
+      try { sessionStorage.removeItem(`neutral-capture-${this.session.id}`) } catch { /* Optional draft storage. */ }
+    },
+    async loadCalibratedCameraCount() {
+      try {
+        const res = await axiosGetWithRetry(`/sessions/${this.session.id}/get_n_calibrated_cameras/`, {})
+        this.n_calibrated_cameras = Number(res.data.data) || 0
+        this.calibrationLookupFailed = false
+        return true
+      } catch (error) {
+        this.calibrationLookupFailed = true
+        apiError(this.canExtendRecording
+          ? 'Could not check calibrated phones. Try Record neutral again or choose Skip neutral.'
+          : 'Could not check calibrated phones. Try recording the neutral pose again.')
+        return false
+      }
+    },
+    async skipNeutral() {
+      if (!this.canExtendRecording || this.busy || this.lidarCooldownActive) return
+      this.busy = true
+      const pollID = ++this.pollID
+      try {
+        if (!await this.validateSetup() || pollID !== this.pollID) return
+        await this.persistSetup(true)
+        if (pollID === this.pollID) this.navigateToSession()
+      } catch (error) {
+        apiError(error)
+      } finally {
+        this.busy = false
+      }
+    },
     async onNext() {
-      if (this.imgs) {
-        this.$router.push({
-          name: "Session",
-          params: {
-            id: this.session.id,
-          },
-          query: this.$route.query.fromDevice === 'true' ? { sameDevice: 'true' } : {},
-        });
-      } else {
-        if (this.lidarCooldownActive) return;
-
-        if (this.n_calibrated_cameras < 2) {
-          if (this.n_calibrated_cameras < 1)
-              apiError("No cameras have been calibrated. Please go back and calibrate your cameras.");
-          else if (this.n_calibrated_cameras == 1)
-              apiError("There is only 1 calibrated camera, but at least 2 cameras are necessary. Please go back and calibrate your cameras.");
-        } else {
-          if (!this.validateSessionName()) {
-            this.isAllInputsValid();
-            return;
-          }
-
-          if (await this.$refs.observer.validate()) {
-            this.cancelPoll()
-            const pollID = ++this.pollID
-            apiInfo("Recording...")
-            this.lastPolledStatus = "";
-            this.n_videos_uploaded = 0
-            this.busy = true;
-            this.scrollUploadStatusIntoView()
-            this.setNeutral({
-                subject: this.subject,
-              data_sharing: this.data_sharing,
-              scaling_setup: this.scaling_setup,
-              pose_model: this.pose_model,
-              framerate: this.framerate,
-              openSimModel: this.openSimModel,
-              augmenter_model: this.augmenter_model,
-              filter_frequency: this.filter_frequency,
-            });
-            try {
-              await axiosGetWithRetry(
-                `/sessions/${this.session.id}/set_metadata/`,
-                {
-                  params: {
-                    settings_data_sharing: this.data_sharing,
-                    settings_scaling_setup: this.scaling_setup,
-                    settings_pose_model: this.pose_model,
-                    settings_framerate: this.framerate,
-                    settings_session_name: this.getResolvedSessionNameForSubmit(),
-                    settings_openSimModel: this.openSimModel,
-                    settings_augmenter_model: this.augmenter_model,
-                    settings_filter_frequency: this.filter_frequency,
-                    settings_synchronization_version: this.synchronization_version,
-                  },
-                }
-              );
-
-              await axiosGetWithRetry(
-                  `/sessions/${this.session.id}/set_subject/`,
-                  {
-                      params: {
-                          subject_id: this.subject.id,
-                      }
-                  }
-              )
-              
-              const res = await axiosGetWithRetry(
-                `/sessions/${this.session.id}/record/`,
-                {
-                  params: {
-                    name: "neutral",
-                    subject_id: this.identifier,
-                    subject_mass: this.weight,
-                    subject_height: this.height,
-                    subject_sex: this.sex,
-                    subject_gender: this.gender,
-                    subject_data_sharing: this.data_sharing,
-                    subject_pose_model: this.pose_model,
-                  },
-                },
-                {
-                  retries: 2,
-                  backoffFactor: 0.2,
-                  maxJitterMs: 100,
-                  timeout: 4500,
-                }
-              );
-              this.setTrialId(res.data.id);
-              this.pollStatus(pollID);
-            } catch (error) {
-              apiError(error);
-              this.busy = false;
-            }
+      if (this.imgs) { this.navigateToSession(); return }
+      if (this.busy || this.lidarCooldownActive) return
+      this.busy = true
+      let captureStarted = false
+      const pollID = ++this.pollID
+      try {
+        if (!await this.validateSetup() || pollID !== this.pollID) return
+        if (!this.canBypassCalibration) {
+          if (this.calibrationLookupFailed && !await this.loadCalibratedCameraCount()) return
+          if (this.n_calibrated_cameras < 2) {
+            apiError('At least 2 calibrated cameras are necessary. Please go back and calibrate your cameras.')
+            return
           }
         }
+        this.cancelPoll()
+        this.lastPolledStatus = ''
+        this.n_videos_uploaded = 0
+        this.n_cameras_connected = 0
+        this.participatingPhones = 0
+        this.scrollUploadStatusIntoView()
+        this.setNeutral({
+          subject: this.subject, data_sharing: this.data_sharing,
+          ...this.currentAdvancedSettings,
+        })
+        await this.persistSetup(false)
+        // The phones can switch capture modes while the subject and settings are being saved.
+        const cooldown = (this.lidarSwitchCooldownUntil || 0) - Date.now()
+        if (cooldown > 0) await new Promise(resolve => window.setTimeout(resolve, cooldown))
+        if (pollID !== this.pollID) return
+        apiInfo('Recording...')
+        const res = await axiosGetWithRetry(`/sessions/${this.session.id}/record/`, {
+          params: {
+            name: 'neutral', subject_id: this.identifier,
+            subject_mass: this.weight, subject_height: this.height,
+            subject_sex: this.sex, subject_gender: this.gender,
+            subject_data_sharing: this.data_sharing, subject_pose_model: this.pose_model,
+          }
+        }, { retries: 2, backoffFactor: 0.2, maxJitterMs: 100, timeout: 4500 })
+        if (pollID !== this.pollID) return
+        this.setTrialId(res.data.id)
+        this.neutralRecordStartedAt = Date.now()
+        captureStarted = true
+        this.pollStatus(pollID)
+      } catch (error) {
+        apiError(error)
+      } finally {
+        // Polling owns the busy state once a capture has started.
+        if (!captureStarted) this.busy = false
       }
     },
     async pollStatus(pollID = this.pollID) {
+      if (this.allowUnprocessedNeutral) return this.pollUnprocessedNeutral(pollID)
       try {
         const res = await axiosGetWithRetry(
           `/sessions/${this.session.id}/neutral_img/`
@@ -1451,12 +1534,51 @@ export default {
         this.busy = false;
       }
     },
+    async pollUnprocessedNeutral(pollID) {
+      try {
+        const trial = await axiosGetWithRetry(`/trials/${this.trialId}/`)
+        if (pollID !== this.pollID) return
+        const videos = Array.isArray(trial.data?.videos) ? trial.data.videos : []
+        this.n_cameras_connected = videos.length
+        this.participatingPhones = Math.max(this.participatingPhones, videos.length)
+        this.n_videos_uploaded = videos.filter(video =>
+          Boolean(video.video || video.video_url) ||
+          (this.saveDataLocally && this.parseSaveLocal(video.saved_local))
+        ).length
+        this.lastPolledStatus = trial.data?.status
+        // These are this trial's phone acknowledgements. Processing can fail
+        // after successful storage when calibration or cloud processing is omitted.
+        if (this.participatingPhones > 0 && this.n_videos_uploaded >= this.participatingPhones &&
+            !['recording', 'stopping'].includes(trial.data?.status)) {
+          this.cancelPoll()
+          clearToastMessages()
+          this.navigateToSession()
+          return
+        }
+        if (trial.data?.status === 'error') {
+          apiErrorRes(trial, 'Neutral recording failed. Please retry.')
+          this.busy = false
+          return
+        }
+        if (!this.participatingPhones && Date.now() - this.neutralRecordStartedAt >= 5000) {
+          apiError('No phones joined the neutral recording. Connect at least one phone using the QR code, then retry.')
+          this.busy = false
+          return
+        }
+        this.timeoutID = window.setTimeout(() => this.pollStatus(pollID), 1000)
+      } catch (error) {
+        if (pollID !== this.pollID) return
+        this.cancelPoll()
+        apiError(error)
+        this.busy = false
+      }
+    },
     cancelPoll() {
       if (this.timeoutID) window.clearTimeout(this.timeoutID)
       this.timeoutID = null
     },
     scrollUploadStatusIntoView() {
-      if (this.isMonocularMode) return
+      if (this.isMonocularMode && !this.canExtendRecording) return
       this.$nextTick(() => {
         resetPageScroll()
         const banner = this.$refs.uploadStatusBanner
@@ -1519,7 +1641,7 @@ export default {
       this.componentKey += 1;
     },
     async skipProcessingToMonocular() {
-      if (this.lidarCooldownActive) return;
+      if (this.busy || this.lidarCooldownActive || !await this.validateSetup()) return;
 
       if (!this.validateSessionName()) {
         this.isAllInputsValid();
@@ -1591,6 +1713,7 @@ export default {
 </script>
 
 <style lang="scss">
+.neutral-actions { gap: 8px; }
 .neutral-wrapper {
   display: flex;
   flex-direction: column;

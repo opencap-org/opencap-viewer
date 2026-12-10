@@ -1,7 +1,7 @@
 <template>
   <MainLayout
     column
-    :rightButton="rightButtonLabel"
+    :rightButton="canExtendRecording ? '' : rightButtonLabel"
     :step="2"
     :rightDisabled="busy"
     @left="$router.push(`/${session.id}/connect-devices`)"
@@ -13,14 +13,21 @@
       </v-btn>
     </template>
 
+    <template v-if="canExtendRecording" v-slot:right>
+      <div class="calibration-actions d-flex flex-column flex-sm-row">
+        <v-btn class="primary-action" :disabled="busy" @click="skipCalibration">Skip calibration</v-btn>
+        <v-btn class="primary-action" :disabled="busy" @click="onNext">{{ rightButtonLabel }}</v-btn>
+      </div>
+    </template>
+
     <UploadStatusBanner
       ref="uploadStatusBanner"
       :busy="busy"
       :uploaded="n_videos_uploaded"
       :expected="n_cameras_connected"
-      action-name="Calibrate"
+      :action-name="canExtendRecording ? 'Record calibration' : 'Calibrate'"
       idle-value="Ready when phones have scanned the QR code"
-      idle-hint="After you press Calibrate, this banner shows how many phone videos have uploaded. Calibration needs at least 2 phones."
+      idle-hint="After recording calibration, this banner shows how many phone videos have uploaded. Calibration needs at least 2 phones."
       busy-label="Uploading calibration videos"
       complete-hint="Upload finished. Processing calibration…"
       waiting-hint="No phones have joined this calibration yet. Confirm each phone scanned the QR code, then wait a moment."
@@ -33,7 +40,7 @@
 
       <v-card-text class="d-flex align-center calibration-card-content">
         <ul class="flex-grow-1">
-          <li>It should be visible by all cameras (nothing in the way of cameras' view when hitting Calibrate)</li>
+          <li>It should be visible by all cameras (nothing in the way of cameras' view when recording calibration)</li>
           <li>It can be either perpendicular to the floor (default) or lying on the floor (beta feature; select Lying placement below)</li>
           <li>If perpendicular to the floor, then:
             <ul>
@@ -130,6 +137,7 @@ import MainLayout from '@/layout/MainLayout'
 import UploadStatusBanner from '@/components/ui/UploadStatusBanner.vue'
 import { playCalibrationFinishedSound } from "@/util/SoundMessage.js";
 import { axiosGetWithRetry } from "@/util/network.js";
+import { canExtendRecording, loadUserGroups } from '@/util/staffAccess.js'
 import { resetPageScroll } from '@/util/scrollUtils.js'
 
 export default {
@@ -140,6 +148,7 @@ export default {
   },
   data () {
     return {
+      userGroups: [],
       rows: 4,
       cols: 5,
       squareSize: 35,
@@ -164,15 +173,19 @@ export default {
       session: state => state.data.session,
       trialId: state => state.data.trialId
     }),
+    canExtendRecording() {
+      return canExtendRecording({ groups: this.userGroups })
+    },
     backLabel() {
       return this.$vuetify.breakpoint.smAndDown ? 'Back' : 'Back to connect-devices'
     },
     rightButtonLabel() {
-      return this.busy ? 'Processing' : 'Calibrate'
+      return this.busy ? 'Processing' : this.canExtendRecording ? 'Record calibration' : 'Calibrate'
     }
   },
   async mounted () {
     await this.loadSession(this.$route.params.id)
+    try { this.userGroups = await loadUserGroups() } catch { this.userGroups = [] }
   },
   beforeDestroy() {
     this.pollID++
@@ -181,6 +194,21 @@ export default {
   methods: {
     ...mapMutations('data', ['setCalibration', 'setTrialId']),
     ...mapActions('data', ['loadSession']),
+    async skipCalibration () {
+      if (!this.canExtendRecording || this.busy) return
+      this.busy = true
+      try {
+        await axiosGetWithRetry(`/sessions/${this.session.id}/set_metadata/`, {
+          params: { calibration_skipped: 'true' }
+        })
+        const query = this.$route.query.isMono === 'true' ? { isMono: 'true' } : {}
+        this.$router.push({ path: `/${this.session.id}/neutral`, query })
+      } catch (error) {
+        apiError(error)
+      } finally {
+        this.busy = false
+      }
+    },
     async onNext () {
       if (this.imgs) {
         const query = this.$route.query.isMono === 'true' ? { isMono: 'true' } : {}
@@ -241,6 +269,12 @@ export default {
               apiError(this.n_calibrated_cameras + " device(s) connected to the session and 2+ devices are required, please re-pair your devices using qr code at top of page.", 10000);
               this.busy = false
             } else {
+              if (this.canExtendRecording) {
+                await axiosGetWithRetry(`/sessions/${this.session.id}/set_metadata/`, {
+                  params: { calibration_skipped: 'false' }
+                })
+                if (pollID !== this.pollID) return
+              }
               // Play sound indicating calibration finished.
               if (this.isAuditoryFeedbackEnabled)
                 playCalibrationFinishedSound();
@@ -323,6 +357,7 @@ export default {
 </script>
 
 <style lang="scss">
+.calibration-actions { gap: 8px; }
 .step-2-2 {
   .calibration-card-content {
     @media (max-width: 599px) {
