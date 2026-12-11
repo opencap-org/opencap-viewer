@@ -73,6 +73,11 @@
                   <span class="participant-context__name" :title="participantName">{{ participantName }}</span>
                 </div>
 
+                <div v-if="show_controls && !showOpenInAppButton && captureRateLabel" class="participant-context mb-3">
+                  <span class="participant-context__label">Capture rate:</span>
+                  <span class="participant-context__name">{{ captureRateLabel }}</span>
+                </div>
+
                 <div class="d-flex align-center flex-wrap mb-2 trial-name-row">
                   <div class="flex-grow-1 min-width-0">
                     <ValidationProvider rules="required|alpha_dash_custom" v-slot="{ errors }" name="Trial name">
@@ -1003,6 +1008,7 @@
   import { apiError, apiErrorRes, apiSuccess, clearToastMessages } from '@/util/ErrorMessage.js'
   import { playRecordingSound, playRecordingFinishedSound } from "@/util/SoundMessage.js";
   import { getSessionDeepLink } from '@/util/SessionDeepLink.js'
+  import { formatCaptureRate } from '@/util/captureRate.js'
   import { axiosGetWithRetry } from "@/util/network.js";
   import Status from '@/components/ui/Status'
   import * as THREE from 'three'
@@ -1239,6 +1245,9 @@
         },
         recordingDisplayFramerate() {
           return this.recordingFramerate ?? this.sessionFramerate
+        },
+        captureRateLabel() {
+          return formatCaptureRate(this.recordingDisplayFramerate)
         },
         filteredTrialsWithMenu() {
           return this.filteredTrials.map(trial => ({...trial, isMenuOpen: false}));
