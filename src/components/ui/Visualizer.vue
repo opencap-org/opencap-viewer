@@ -50,14 +50,11 @@ import * as THREE from 'three'
 import * as THREE_OC from '@/orbitControls'
 import { apiError } from '@/util/ErrorMessage.js'
 import VideoNavigation from '@/components/ui/VideoNavigation'
-import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import SpeedControl from '@/components/ui/SpeedControl'
 import CameraViewControls from '@/components/ui/CameraViewControls'
 import { getPelvisPose, placeCameraForView, followSubjectHorizontally, snapFollowToSubject } from '@/util/cameraViews'
+import { resolveGeometryFolders, loadGeometryWithFallback } from '@/util/geometryLoader.js'
 import { mapState } from 'vuex'
-
-
-const objLoader = new OBJLoader();
 
 
 export default {
@@ -95,6 +92,9 @@ export default {
         }
     },
     computed: {
+        ...mapState({
+            session: state => state.data.session,
+        }),
         videoControlsDisabled() {
             return !this.trial || this.frames.length === 0
         },
@@ -300,16 +300,15 @@ export default {
                                 }
 
                                 // add bones
+                                const geometryFolders = resolveGeometryFolders(this.session, this.animation_json);
                                 for (let body in this.animation_json.bodies) {
                                     let bd = this.animation_json.bodies[body]
                                     bd.attachedGeometries.forEach((geom) => {
-                                        let path = 'https://mc-opencap-public.s3.us-west-2.amazonaws.com/geometries/' + geom.substr(0, geom.length - 4) + ".obj";
-                                        objLoader.load(path, (root) => {
+                                        loadGeometryWithFallback(geom, geometryFolders, (root) => {
                                             root.castShadow = true;
                                             root.receiveShadow = true;
                                             root.traverse(function (child) {
                                                 if (child instanceof THREE.Mesh) {
-                                                    //                               child.receiveShadow = true;
                                                     child.castShadow = true;
                                                 }
                                             });
