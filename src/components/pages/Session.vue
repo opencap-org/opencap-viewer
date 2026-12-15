@@ -1529,6 +1529,7 @@
       this.bindControlGestureGuards()
     },
     beforeDestroy() {
+      this.$store.commit('data/setActiveCaptureBusy', false)
       this.cancelPoll()
       this.cancelRecordTimer()
       this.cancelRecordingStatusPoll()
@@ -1553,6 +1554,12 @@
       this.disposeScene();
     },
     watch: {
+      state: {
+        immediate: true,
+        handler(newState) {
+          this.$store.commit('data/setActiveCaptureBusy', ['recording', 'uploading'].includes(newState))
+        }
+      },
       lidarSwitchCooldownUntil: {
         immediate: true,
         handler() {
