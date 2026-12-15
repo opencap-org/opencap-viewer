@@ -78,7 +78,9 @@ export default {
     // Timestamp (ms) until which recording should be blocked after the LiDAR
     // preference changes. The mobile app needs a few seconds to switch its
     // capture pipeline between AVFoundation (RGB) and ARKit (LiDAR).
-    lidarSwitchCooldownUntil: 0
+    lidarSwitchCooldownUntil: 0,
+    // True while a trial is actively recording or waiting for phones to upload/save.
+    activeCaptureBusy: false
   },
   mutations: {
     setAnalysis(state, trial, analysisData){
@@ -117,6 +119,9 @@ export default {
     },
     setLidarSwitchCooldownUntil (state, timestamp) {
       state.lidarSwitchCooldownUntil = timestamp || 0
+    },
+    setActiveCaptureBusy (state, busy) {
+      state.activeCaptureBusy = Boolean(busy)
     },
     setExistingSessions (state, sessions) {
 

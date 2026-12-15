@@ -5,7 +5,7 @@
         <div
           class="lidar-toggle"
           :class="{
-            'lidar-toggle--disabled': !hasSession || loadingPreference,
+            'lidar-toggle--disabled': isDisabled,
             'lidar-toggle--on': useLidar,
             'lidar-toggle--menu': menu
           }"
@@ -28,7 +28,7 @@
             hide-details
             readonly
             :aria-label="ariaLabel"
-            :disabled="!hasSession || loadingPreference || saving"
+            :disabled="isDisabled || saving"
             @click.native.stop.prevent="requestToggle" />
         </div>
       </template>
@@ -110,8 +110,12 @@ export default {
   },
   computed: {
     ...mapState({
-      session: state => state.data.session
+      session: state => state.data.session,
+      activeCaptureBusy: state => state.data.activeCaptureBusy
     }),
+    isDisabled () {
+      return !this.hasSession || this.loadingPreference || this.activeCaptureBusy
+    },
     ariaLabel () {
       return 'Use LiDAR depth data during recording'
     },
@@ -124,6 +128,7 @@ export default {
     tooltipText () {
       if (!this.hasSession) return 'Session must load before changing LiDAR.'
       if (this.loadingPreference) return 'Loading LiDAR setting.'
+      if (this.activeCaptureBusy) return 'Cannot change while recording or uploading.'
       return this.useLidar
         ? 'LiDAR depth data will be captured during recording.'
         : 'LiDAR depth data will not be captured during recording.'
@@ -205,7 +210,7 @@ export default {
       }
     },
     requestToggle () {
-      if (!this.hasSession || this.loadingPreference || this.saving) return
+      if (this.isDisabled || this.saving) return
 
       if (!this.useLidar) {
         this.confirmDialog = true

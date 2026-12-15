@@ -5,7 +5,7 @@
         <div
           class="local-data-save-toggle"
           :class="{
-            'local-data-save-toggle--disabled': !hasSession || loadingPreference,
+            'local-data-save-toggle--disabled': isDisabled,
             'local-data-save-toggle--on': saveDataLocally,
             'local-data-save-toggle--menu': menu
           }"
@@ -28,7 +28,7 @@
             hide-details
             readonly
             :aria-label="ariaLabel"
-            :disabled="!hasSession || loadingPreference || saving"
+            :disabled="isDisabled || saving"
             @click.native.stop.prevent="requestToggle" />
         </div>
       </template>
@@ -111,8 +111,12 @@ export default {
   },
   computed: {
     ...mapState({
-      session: state => state.data.session
+      session: state => state.data.session,
+      activeCaptureBusy: state => state.data.activeCaptureBusy
     }),
+    isDisabled () {
+      return !this.hasSession || this.loadingPreference || this.activeCaptureBusy
+    },
     ariaLabel () {
       return 'Save recording data on the phone'
     },
@@ -125,6 +129,7 @@ export default {
     tooltipText () {
       if (!this.hasSession) return 'Session must load before changing local data storage.'
       if (this.loadingPreference) return 'Loading phone save setting.'
+      if (this.activeCaptureBusy) return 'Cannot change while recording or uploading.'
       return this.saveDataLocally
         ? 'Recording data will be saved only on the recording phone.'
         : 'Recording data will upload normally instead of being saved only on the phone.'
@@ -195,7 +200,7 @@ export default {
       return null
     },
     async requestToggle () {
-      if (!this.hasSession || this.loadingPreference || this.saving) return
+      if (this.isDisabled || this.saving) return
 
       if (!this.saveDataLocally) {
         this.confirmDialog = true
