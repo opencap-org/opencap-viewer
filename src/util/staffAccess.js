@@ -59,7 +59,7 @@ export function isTester ({ groups = cachedUserGroups() } = {}) {
   return normalizeGroups(groups).includes('tester')
 }
 
-export const EXTENDED_RECORDING_LIMIT_SECONDS = 30 * 60
+export const EXTENDED_RECORDING_LIMIT_SECONDS = 90 * 60
 
 export function canExtendRecording ({ groups = cachedUserGroups() } = {}) {
   return normalizeGroups(groups).includes('extend-record')
